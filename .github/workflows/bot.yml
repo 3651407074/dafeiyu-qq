@@ -38,20 +38,23 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_PAT }}
           DATA_KEY: ${{ secrets.DATA_KEY }}
         run: |
-          fetch() { gh api "repos/${{ github.repository }}/contents/$1" --jq .content 2>/dev/null | base64 -d; }
-          mkdir -p data
+          mkdir -p data napcat-home/.config/QQ
+          fetch() {
+            gh api "repos/${{ github.repository }}/contents/$1" --jq .content 2>/dev/null \
+              | tr -d '"\n' | base64 -d 2>/dev/null
+          }
           # 1. QQ 登录态（NapCat 会话目录）
-          if fetch "$SESSION_FILE" > s.enc && [ -s s.enc ]; then
-            openssl enc -aes-256-cbc -pbkdf2 -d -pass env:DATA_KEY -in s.enc -out s.tar
-            mkdir -p napcat-home && tar -xf s.tar -C napcat-home
-            echo "QQ 登录态已还原"
+          if fetch "$SESSION_FILE" | head -c 100 > s.enc && [ -s s.enc ]; then
+            openssl enc -aes-256-cbc -pbkdf2 -d -pass env:DATA_KEY -in s.enc -out s.tar \
+              && mkdir -p napcat-home/.config && tar -xf s.tar -C napcat-home/.config \
+              && echo "QQ 登录态已还原"
           else
             echo "首次运行：无登录态（稍后走 WebUI 扫码）"
           fi
           # 2. 机器人记忆
-          if fetch data.tar.enc > m.enc && [ -s m.enc ]; then
-            openssl enc -aes-256-cbc -pbkdf2 -d -pass env:DATA_KEY -in m.enc -out m.tar
-            tar -xf m.tar && echo "记忆已还原: $(find data/sessions -name '*.json' 2>/dev/null | wc -l) 个会话"
+          if fetch data.tar.enc | head -c 100 > m.enc && [ -s m.enc ]; then
+            openssl enc -aes-256-cbc -pbkdf2 -d -pass env:DATA_KEY -in m.enc -out m.tar \
+              && tar -xf m.tar && echo "记忆已还原: $(find data/sessions -name '*.json' 2>/dev/null | wc -l) 个会话"
           else
             echo "无历史记忆"
           fi
@@ -132,8 +135,8 @@ jobs:
             -p 6099:6099 \
             -v "$PWD/napcat-home/.config/QQ:/root/.config/QQ" \
             $NAPCAT_IMAGE >/dev/null
-          sleep 20
-          sudo docker logs napcat 2>&1 | tail -15
+          sleep 25
+          sudo docker logs napcat 2>&1 | tail -20 || true
 
       - name: 首次登录辅助（无登录态时开临时隧道）
         env:
