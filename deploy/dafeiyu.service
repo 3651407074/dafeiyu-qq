@@ -1,0 +1,20 @@
+[Unit]
+Description=DaFeiYu QQ Bot (Node.js)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/dafeiyu
+Environment=FEIYU_LLM_BASE=https://api.daapsaak.top/v1
+Environment=FEIYU_LLM_MODEL=deepseek-v4.1-flash
+EnvironmentFile=-/opt/dafeiyu/feiyu.env   # 把 FEIYU_LLM_KEY=sk-xxx 放这里
+ExecStart=/usr/bin/node src/index.js
+Restart=always
+RestartSec=10
+StandardOutput=append:/opt/dafeiyu/data/stdout.log
+StandardError=append:/opt/dafeiyu/data/stdout.log
+
+[Install]
+WantedBy=multi-user.target
