@@ -1,0 +1,66 @@
+{
+  "onebot": {
+    "wsPath": "/onebot/v11/ws",
+    "listenPort": 8080,
+    "listenHost": "127.0.0.1",
+    "accessToken": ""
+  },
+  "llm": {
+    "provider": "openai",
+    "baseUrl": "https://api.openai.com/v1",
+    "apiKey": "PUT_YOUR_KEY_HERE",
+    "model": "gpt-4o-mini",
+    "temperature": 0.9,
+    "maxTokens": 700,
+    "timeoutMs": 60000,
+    "fallback": {
+      "provider": "rule"
+    }
+  },
+  "persona": {
+    "name": "大飞鱼",
+    "promptFile": "prompts/dafeiyu.txt",
+    "selfQq": 0
+  },
+  "chat": {
+    "whitelist": [],
+    "blacklist": [],
+    "replyInGroup": true,
+    "groupNeedAt": true,
+    "privateAlwaysReply": true,
+    "replyProbabilityPrivate": 1.0,
+    "replyProbabilityGroup": 0.35,
+    "minReplyDelayMs": 900,
+    "maxReplyDelayMs": 4200,
+    "maxContextMessages": 24,
+    "splitLongMessages": true,
+    "splitMaxChars": 120
+  },
+  "proactive": {
+    "enabled": true,
+    "targets": [],
+    "minIntervalMinutes": 45,
+    "maxIntervalMinutes": 150,
+    "quietHours": [1, 8],
+    "maxPerDay": 12,
+    "shareVideoProbability": 0.45,
+    "shareHotTopicProbability": 0.25,
+    "recallWindowMinutes": 720
+  },
+  "feed": {
+    "bilibili": true,
+    "weibo": true,
+    "zhihu": true,
+    "ytdlp": true,
+    "videoCacheMinutes": 180
+  },
+  "storage": {
+    "dataDir": "data",
+    "logFile": "data/dafeiyu.log"
+  },
+  "safety": {
+    "maxMessagesPerMinute": 8,
+    "allowFileSend": false,
+    "allowImageSend": true
+  }
+}
