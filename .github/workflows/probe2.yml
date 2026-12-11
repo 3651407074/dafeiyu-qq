@@ -1,0 +1,19 @@
+name: probe2
+on:
+  workflow_dispatch: {}
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - name: pull test
+        run: |
+          for img in lmq8267/napcat somebottle/napcat cloudorz/napcatqq fanstudio2077/napcat-docker sevennine233/napcat-docker; do
+            echo "======== $img ========"
+            if sudo docker pull "$img" 2>&1 | tail -2; then
+              echo "-- inspect --"
+              sudo docker inspect "$img" --format 'Entrypoint={{.Config.Entrypoint}} Cmd={{.Config.Cmd}} Env={{.Config.Env}} Exposed={{.Config.ExposedPorts}}' 2>/dev/null
+              echo "-- labels --"
+              sudo docker inspect "$img" --format '{{json .Config.Labels}}' 2>/dev/null | head -c 500
+              echo
+            fi
+          done
