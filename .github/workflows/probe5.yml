@@ -1,0 +1,29 @@
+name: probe5
+on:
+  workflow_dispatch: {}
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 启动并观察
+        env:
+          ONEBOT_TOKEN: ${{ secrets.ONEBOT_TOKEN }}
+          WEBUI_TOKEN:  ${{ secrets.WEBUI_TOKEN }}
+          QQ_UIN:       ${{ secrets.QQ_UIN }}
+        run: |
+          sudo docker pull lmq8267/napcat >/dev/null 2>&1
+          mkdir -p nc
+          node -e '
+            const fs=require("fs");
+            fs.writeFileSync("nc/onebot11_"+process.env.QQ_UIN+".json", JSON.stringify({network:{websocketClients:[{enable:true,name:"t",url:"ws://host.docker.internal:8080/x",token:process.env.ONEBOT_TOKEN,debug:false}]},log:true},null,2));
+            fs.writeFileSync("nc/webui.json", JSON.stringify({host:"0.0.0.0",port:6099,token:process.env.WEBUI_TOKEN},null,2));
+          '
+          sudo docker run -d --name probe5 -p 6099:6099 --add-host=host.docker.internal:host-gateway \
+            -v "$PWD/nc:/app/napcat/config" \
+            --entrypoint /bin/bash lmq8267/napcat -c "cd /app && exec ./launcher.sh -q ${QQ_UIN}"
+          echo "--- sleep 40 ---"; sleep 40
+          echo "=== docker ps ==="; sudo docker ps -a | tail -2
+          echo "=== docker logs ==="; sudo docker logs probe5 2>&1 | head -60
+          echo "=== 容器内端口 ==="; sudo docker exec probe5 bash -c "ss -lntp 2>/dev/null || netstat -lntp 2>/dev/null" | head -10
+          echo "=== 宿主 6099 ==="; curl -s -o /dev/null -w "6099:%{http_code}\n" http://127.0.0.1:6099 || true
+          sudo docker rm -f probe5 >/dev/null 2>&1
