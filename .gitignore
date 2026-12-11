@@ -1,0 +1,6 @@
+data/
+*.log
+node_modules/
+config.json
+appsettings.json
+*.tar.gz
