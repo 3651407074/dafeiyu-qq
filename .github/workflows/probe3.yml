@@ -1,0 +1,14 @@
+name: probe3
+on:
+  workflow_dispatch: {}
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - name: inspect launcher
+        run: |
+          sudo docker pull lmq8267/napcat >/dev/null 2>&1
+          echo "=== find launcher ==="
+          sudo docker run --rm --entrypoint bash lmq8267/napcat -c "ls -la / ; echo ---; find / -maxdepth 4 -name 'launcher.sh' 2>/dev/null | head"
+          echo "=== cat launcher ==="
+          sudo docker run --rm --entrypoint bash lmq8267/napcat -c "cat \$(find / -maxdepth 4 -name launcher.sh 2>/dev/null | head -1)"
