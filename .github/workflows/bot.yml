@@ -84,41 +84,30 @@ jobs:
           ONEBOT_TOKEN: ${{ secrets.ONEBOT_TOKEN }}
           WEBUI_TOKEN:  ${{ secrets.WEBUI_TOKEN }}
         run: |
-          mkdir -p napcat-home/.config/QQ/NapCat/config
-          cat > napcat-home/.config/QQ/NapCat/config/onebot11_<QQ>.json <<EOF
-          {
-            "network": {
-              "websocketClients": [
-                {
-                  "enable": true,
-                  "name": "dafeiyu",
-                  "url": "ws://172.17.0.1:8080/onebot/v11/ws",
-                  "messagePostFormat": "array",
-                  "reportSelfMessage": false,
-                  "token": "${ONEBOT_TOKEN}",
-                  "debug": false,
-                  "reconnectInterval": 5000,
-                  "heartbeatInterval": 30000
-                }
-              ]
-            },
-            "musicSignUrl": "",
-            "log": true,
-            "reportSelfMessage": false
-          }
-          EOF
-          # NapCat 的 onebot11 配置文件名带 QQ 号，第一次登录后 NapCat 会自动套用；
-          # 用通配方式：把配置同时写入 config 目录的默认文件
-          mv napcat-home/.config/QQ/NapCat/config/onebot11_<QQ>.json napcat-home/.config/QQ/NapCat/config/onebot11.json
-          cat > napcat-home/.config/QQ/NapCat/config/webui.json <<EOF2
-          {
-            "host": "0.0.0.0",
-            "port": 6099,
-            "token": "${WEBUI_TOKEN}",
-            "loginRate": 3
-          }
-          EOF2
-          echo "NapCat 配置就绪"
+          export NAPCAT_CFG="$PWD/napcat-home/.config/QQ/NapCat/config"
+          mkdir -p "$NAPCAT_CFG"
+          export OB="$ONEBOT_TOKEN" WT="$WEBUI_TOKEN"
+          node -e '
+            const fs = require("fs");
+            const dir = process.env.NAPCAT_CFG;
+            fs.writeFileSync(dir + "/onebot11.json", JSON.stringify({
+              network: { websocketClients: [{
+                enable: true, name: "dafeiyu",
+                url: "ws://172.17.0.1:8080/onebot/v11/ws",
+                messagePostFormat: "array",
+                reportSelfMessage: false,
+                token: process.env.OB,
+                debug: false,
+                reconnectInterval: 5000,
+                heartbeatInterval: 30000,
+              }]},
+              musicSignUrl: "", log: true,
+            }, null, 2));
+            fs.writeFileSync(dir + "/webui.json", JSON.stringify({
+              host: "0.0.0.0", port: 6099, token: process.env.WT, loginRate: 3,
+            }, null, 2));
+            console.log("NapCat 配置就绪:", fs.readdirSync(dir).join(", "));
+          '
 
       - name: 启动大飞鱼
         run: |
