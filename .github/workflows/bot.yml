@@ -1,0 +1,171 @@
+name: dafeiyu
+
+# 大飞鱼常驻服务：GitHub Actions 当 24h 服务器
+# 单个 job 上限 6 小时 → 第 335 分钟自动触发下一轮接力
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [ main ]
+    paths-ignore: [ "README.md", "data.tar.enc" ]
+
+concurrency:
+  group: dafeiyu-run
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  RUN_MINUTES: "335"
+  LAGRANGE_URL: "https://github.com/LagrangeDev/Lagrange.Core/releases/download/nightly/Lagrange.OneBot_linux-x64_net9.0_SelfContained.tar.gz"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+
+      - name: 安装依赖
+        run: npm install --no-audit --no-fund
+
+      - name: 还原记忆（加密档案）
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+        run: |
+          mkdir -p data
+          if gh api "repos/${{ github.repository }}/contents/data.tar.enc" --jq .content 2>/dev/null | base64 -d > data.tar.enc 2>/dev/null \
+             && [ -s data.tar.enc ]; then
+            openssl enc -aes-256-cbc -pbkdf2 -d -pass env:DATA_KEY -in data.tar.enc -out data.tar \
+              && tar -xzf data.tar \
+              && echo "记忆已还原: $(find data/sessions -name '*.json' | wc -l) 个会话"
+          else
+            echo "首次运行，无历史记忆"
+          fi
+
+      - name: 写入机器人配置
+        env:
+          FEIYU_LLM_KEY:   ${{ secrets.FEIYU_LLM_KEY }}
+          FEIYU_LLM_BASE:  ${{ secrets.FEIYU_LLM_BASE }}
+          FEIYU_LLM_MODEL: ${{ secrets.FEIYU_LLM_MODEL }}
+          ONEBOT_TOKEN:    ${{ secrets.ONEBOT_TOKEN }}
+        run: |
+          FEIYU_LLM_BASE="${FEIYU_LLM_BASE:-https://api.daapsaak.top/v1}" \
+          FEIYU_LLM_MODEL="${FEIYU_LLM_MODEL:-deepseek-v4.1-flash}" \
+          FEIYU_LLM_KEY="$FEIYU_LLM_KEY" ONEBOT_TOKEN="${ONEBOT_TOKEN:-feiyu-change-me}" \
+          node -e '
+            const fs = require("fs");
+            const c = JSON.parse(fs.readFileSync("config.example.json","utf8"));
+            c.llm.baseUrl  = process.env.FEIYU_LLM_BASE;
+            c.llm.model    = process.env.FEIYU_LLM_MODEL;
+            c.llm.apiKey   = process.env.FEIYU_LLM_KEY;
+            c.onebot.accessToken = process.env.ONEBOT_TOKEN;
+            fs.writeFileSync("config.json", JSON.stringify(c, null, 2));
+          '
+          echo "config.json 就绪: model=$(node -e "console.log(require('./config.json').llm.model)")"
+
+      - name: 下载 Lagrange 并写登录态
+        env:
+          LAGRANGE_SETTINGS: ${{ secrets.LAGRANGE_SETTINGS }}
+          ONEBOT_TOKEN:      ${{ secrets.ONEBOT_TOKEN }}
+        run: |
+          if [ -z "$LAGRANGE_SETTINGS" ]; then
+            echo "::error::缺少 LAGRANGE_SETTINGS secret（需先完成扫码登录）"; exit 1
+          fi
+          curl -sL "$LAGRANGE_URL" -o lagrange.tar.gz
+          tar -xzf lagrange.tar.gz
+          BIN="$(find . -name Lagrange.OneBot -type f | head -1)"
+          chmod +x "$BIN"
+          SETT_DIR="$(dirname "$BIN")"
+          printf '%s' "$LAGRANGE_SETTINGS" > "$SETT_DIR/appsettings.json"
+          export SETT_DIR ONEBOT_TOKEN
+          node -e '
+            const fs = require("fs");
+            const p = process.env.SETT_DIR + "/appsettings.json";
+            const d = JSON.parse(fs.readFileSync(p, "utf8"));
+            const impl = d.Implementations[0];
+            impl.Host = "127.0.0.1"; impl.Port = 8080; impl.Suffix = "/onebot/v11/ws";
+            impl.AccessToken = process.env.ONEBOT_TOKEN || impl.AccessToken || "";
+            impl.ReconnectInterval = 5000; impl.HeartBeatInterval = 5000;
+            fs.writeFileSync(p, JSON.stringify(d, null, 2));
+            console.log("Lagrange 配置就绪, Uin =", d.Account && d.Account.Uin);
+          '
+          echo "BIN=$BIN" >> "$GITHUB_ENV"
+          echo "SETT_DIR=$SETT_DIR" >> "$GITHUB_ENV"
+
+      - name: 启动大飞鱼
+        run: |
+          nohup node src/index.js > data/bot.log 2>&1 &
+          echo $! > data/bot.pid
+          sleep 5
+          grep -q "监听" data/bot.log && echo "✓ 机器人已监听" || { tail -20 data/bot.log; exit 1; }
+
+      - name: 启动 Lagrange
+        run: |
+          nohup "$BIN" > data/lagrange.log 2>&1 &
+          echo $! > data/lagrange.pid
+          sleep 15
+          if grep -qE "Login|Online|connect" data/lagrange.log; then
+            echo "✓ 协议端已上线"
+          else
+            echo "--- lagrange.log ---"; tail -30 data/lagrange.log
+          fi
+
+      - name: 常驻看护（心跳 + 自动重启）
+        run: |
+          END=$((SECONDS + 60*RUN_MINUTES))
+          while [ $SECONDS -lt $END ]; do
+            sleep 60
+            BOTPID=$(cat data/bot.pid); LGPID=$(cat data/lagrange.pid)
+            if ! kill -0 $BOTPID 2>/dev/null; then
+              echo "$(date -u) bot 挂了，重启"
+              nohup node src/index.js >> data/bot.log 2>&1 & echo $! > data/bot.pid
+            fi
+            if ! kill -0 $LGPID 2>/dev/null; then
+              echo "$(date -u) lagrange 挂了，重启"
+              nohup "$BIN" >> data/lagrange.log 2>&1 & echo $! > data/lagrange.pid
+            fi
+            if [ $((SECONDS % 1800)) -lt 61 ]; then
+              echo "$(date -u) 心跳"; tail -n 3 data/bot.log
+            fi
+          done
+          echo "本轮 $RUN_MINUTES 分钟结束，交接下一轮"
+
+      - name: 加密并上传记忆
+        if: always()
+        env:
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+          GH_PAT:   ${{ secrets.GH_PAT }}
+        run: |
+          if [ -z "$DATA_KEY" ]; then echo "未配置 DATA_KEY，跳过"; exit 0; fi
+          find data/sessions -name '*.json' 2>/dev/null | head -1 | grep -q . || { echo "无新记忆"; exit 0; }
+          tar -czf data.tar data/sessions data/state.json data/cache.json 2>/dev/null || true
+          openssl enc -aes-256-cbc -pbkdf2 -pass env:DATA_KEY -in data.tar -out data.tar.enc
+          node -e '
+            const fs = require("fs");
+            const b64 = fs.readFileSync("data.tar.enc").toString("base64");
+            fetch("https://api.github.com/repos/" + process.env.REPO + "/contents/data.tar.enc", {
+              method: "PUT",
+              headers: { authorization: "token " + process.env.GH_PAT, "content-type": "application/json" },
+              body: JSON.stringify({ message: "chore: memory checkpoint", content: b64 }),
+            }).then(r => r.json()).then(j => console.log("记忆已上传:", j.commit ? j.commit.sha : JSON.stringify(j).slice(0, 300)));
+          '
+        env:
+          REPO: ${{ github.repository }}
+
+      - name: 触发下一轮接力
+        if: always()
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          sleep 15
+          curl -s -X POST \
+            -H "Authorization: token $GH_PAT" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/bot.yml/dispatches" \
+            -d '{"ref":"main"}' -w "[trigger http:%{http_code}]\n"
+          echo "下一轮已触发"
