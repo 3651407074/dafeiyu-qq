@@ -17,7 +17,7 @@ permissions:
 
 env:
   RUN_MINUTES: "320"
-  NAPCAT_IMAGE: mlikiowa/napcat-docker:latest
+  NAPCAT_IMAGE: lmq8267/napcat
   SESSION_FILE: napcat-session.tar.enc
 
 jobs:
@@ -38,20 +38,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_PAT }}
           DATA_KEY: ${{ secrets.DATA_KEY }}
         run: |
-          mkdir -p data napcat-home/.config/QQ
+          mkdir -p data napcat-home
           fetch() {
             gh api "repos/${{ github.repository }}/contents/$1" --jq .content 2>/dev/null \
               | tr -d '"\n' | base64 -d 2>/dev/null
           }
-          # 1. QQ 登录态（NapCat 会话目录）
           if fetch "$SESSION_FILE" | head -c 100 > s.enc && [ -s s.enc ]; then
             openssl enc -aes-256-cbc -pbkdf2 -d -pass env:DATA_KEY -in s.enc -out s.tar \
-              && mkdir -p napcat-home/.config && tar -xf s.tar -C napcat-home/.config \
-              && echo "QQ 登录态已还原"
+              && tar -xf s.tar -C napcat-home && echo "QQ 登录态已还原: $(ls napcat-home)"
           else
-            echo "首次运行：无登录态（稍后走 WebUI 扫码）"
+            echo "首次运行：无登录态（稍后扫码）"
           fi
-          # 2. 机器人记忆
           if fetch data.tar.enc | head -c 100 > m.enc && [ -s m.enc ]; then
             openssl enc -aes-256-cbc -pbkdf2 -d -pass env:DATA_KEY -in m.enc -out m.tar \
               && tar -xf m.tar && echo "记忆已还原: $(find data/sessions -name '*.json' 2>/dev/null | wc -l) 个会话"
@@ -75,38 +72,9 @@ jobs:
             c.llm.model = process.env.FEIYU_LLM_MODEL;
             c.llm.apiKey = process.env.FEIYU_LLM_KEY;
             c.onebot.accessToken = process.env.ONEBOT_TOKEN || "feiyu-change-me";
+            c.onebot.listenHost = "0.0.0.0";   // 让 docker 容器能连进来
             fs.writeFileSync("config.json", JSON.stringify(c, null, 2));
-          '
-          echo "config.json 就绪: model=$(node -e "console.log(require('./config.json').llm.model)")"
-
-      - name: 写 NapCat 配置（反向 WS 指向机器人）
-        env:
-          ONEBOT_TOKEN: ${{ secrets.ONEBOT_TOKEN }}
-          WEBUI_TOKEN:  ${{ secrets.WEBUI_TOKEN }}
-        run: |
-          export NAPCAT_CFG="$PWD/napcat-home/.config/QQ/NapCat/config"
-          mkdir -p "$NAPCAT_CFG"
-          export OB="$ONEBOT_TOKEN" WT="$WEBUI_TOKEN"
-          node -e '
-            const fs = require("fs");
-            const dir = process.env.NAPCAT_CFG;
-            fs.writeFileSync(dir + "/onebot11.json", JSON.stringify({
-              network: { websocketClients: [{
-                enable: true, name: "dafeiyu",
-                url: "ws://172.17.0.1:8080/onebot/v11/ws",
-                messagePostFormat: "array",
-                reportSelfMessage: false,
-                token: process.env.OB,
-                debug: false,
-                reconnectInterval: 5000,
-                heartbeatInterval: 30000,
-              }]},
-              musicSignUrl: "", log: true,
-            }, null, 2));
-            fs.writeFileSync(dir + "/webui.json", JSON.stringify({
-              host: "0.0.0.0", port: 6099, token: process.env.WT, loginRate: 3,
-            }, null, 2));
-            console.log("NapCat 配置就绪:", fs.readdirSync(dir).join(", "));
+            console.log("config.json 就绪, model=", c.llm.model);
           '
 
       - name: 启动大飞鱼
@@ -114,44 +82,66 @@ jobs:
           nohup node src/index.js > data/bot.log 2>&1 &
           echo $! > data/bot.pid
           sleep 5
-          grep -q "监听" data/bot.log && echo "✓ 机器人已监听" || { tail -20 data/bot.log; exit 1; }
+          grep -q "监听" data/bot.log && echo "✓ 机器人已监听 8080" || { tail -20 data/bot.log; exit 1; }
 
       - name: 启动 NapCat（QQ 协议端）
+        env:
+          ONEBOT_TOKEN: ${{ secrets.ONEBOT_TOKEN }}
+          WEBUI_TOKEN:  ${{ secrets.WEBUI_TOKEN }}
+          QQ_UIN:       ${{ secrets.QQ_UIN }}
         run: |
+          mkdir -p napcat-home/qq-config napcat-home/napcat-config
+          if [ ! -f napcat-home/napcat-config/onebot11_${QQ_UIN}.json ]; then
+            node -e '
+              const fs=require("fs"), d="napcat-home/napcat-config";
+              fs.writeFileSync(d+"/onebot11_"+process.env.QQ_UIN+".json", JSON.stringify({
+                network:{ websocketClients:[{
+                  enable:true, name:"dafeiyu", url:"ws://host.docker.internal:8080/onebot/v11/ws",
+                  messagePostFormat:"array", reportSelfMessage:false, token:process.env.ONEBOT_TOKEN,
+                  debug:false, reconnectInterval:5000, heartbeatInterval:30000 }]},
+                musicSignUrl:"", log:true }, null, 2));
+              fs.writeFileSync(d+"/webui.json", JSON.stringify({
+                host:"0.0.0.0", port:6099, token:process.env.WEBUI_TOKEN, loginRate:3 }, null, 2));
+              console.log("NapCat 配置写好:", fs.readdirSync(d).join(", "));
+            '
+          fi
           sudo docker rm -f napcat >/dev/null 2>&1 || true
-          sudo docker run -d --name napcat \
-            -e NAPCAT_GID=$(id -g) -e NAPCAT_UID=$(id -u) \
+          sudo docker run -d --name napcat --add-host=host.docker.internal:host-gateway \
+            -e NAPCAT_UID=0 -e NAPCAT_GID=0 -e TZ=Asia/Shanghai \
             -p 6099:6099 \
-            -v "$PWD/napcat-home/.config/QQ:/root/.config/QQ" \
-            $NAPCAT_IMAGE >/dev/null
+            -v "$PWD/napcat-home/qq-config:/root/.config/QQ" \
+            -v "$PWD/napcat-home/napcat-config:/app/napcat/config" \
+            $NAPCAT_IMAGE -q "$QQ_UIN"
           sleep 25
-          sudo docker logs napcat 2>&1 | tail -20 || true
+          sudo docker logs napcat 2>&1 | tail -25
 
-      - name: 首次登录辅助（无登录态时开临时隧道）
+      - name: 登录（无会话时开隧道扫码）
         env:
           WEBUI_TOKEN: ${{ secrets.WEBUI_TOKEN }}
+          QQ_UIN:      ${{ secrets.QQ_UIN }}
         run: |
-          if [ ! -d napcat-home/.config/QQ/NapCat/data ]; then
-            echo "=== 首次登录模式 ==="
-            # cloudflared 临时隧道：把 WebUI 暴露成公网地址，用手机扫码
-            curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared
-            chmod +x /usr/local/bin/cloudflared
-            nohup cloudflared tunnel --url http://127.0.0.1:6099 > /tmp/cf.log 2>&1 &
-            sleep 12
-            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cf.log | head -1)
-            echo "::notice::NapCat WebUI 已暴露: $URL （token: 见 secrets WEBUI_TOKEN）"
-            echo "WEBUI_URL=$URL" >> "$GITHUB_ENV"
-            echo "用手机浏览器打开上面的地址 → 输 token → 扫码登录大飞鱼的 QQ"
-            # 给 8 分钟扫码窗口
-            for i in $(seq 1 48); do
-              sleep 10
-              if sudo docker logs napcat 2>&1 | grep -qE "login success|Login success|快速登录|在线"; then
-                echo "✓ 检测到登录成功"; break
-              fi
-            done
-          else
-            echo "已有登录态，快速登录"
+          # 判断是否已有登录态
+          if sudo docker logs napcat 2>&1 | grep -qiE "login success|登录成功|已上线|Bot Online"; then
+            echo "✓ 已有登录态，直接上线"; exit 0
           fi
+          echo "=== 需要登录，开启临时隧道 ==="
+          curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+          nohup /tmp/cloudflared tunnel --url http://127.0.0.1:6099 --no-autoupdate > /tmp/cf.log 2>&1 &
+          sleep 15
+          URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cf.log | head -1)
+          echo "::notice title=扫码登录::NapCat WebUI = $URL  Token = $WEBUI_TOKEN  QQ = $QQ_UIN"
+          echo "### 🔑 登录地址：$URL" >> $GITHUB_STEP_SUMMARY
+          echo "Token: \`$WEBUI_TOKEN\`　QQ: \`$QQ_UIN\`" >> $GITHUB_STEP_SUMMARY
+          echo "$URL" > /tmp/webui_url
+          # 等待扫码，最长 10 分钟
+          for i in $(seq 1 60); do
+            sleep 10
+            if sudo docker logs napcat 2>&1 | grep -qiE "login success|登录成功|Bot Online|已上线"; then
+              echo "✓ 登录成功"; break
+            fi
+            if [ $((i % 6)) -eq 0 ]; then echo "[$((i*10))s] 等待扫码… 日志尾部:"; sudo docker logs napcat 2>&1 | tail -3; fi
+          done
 
       - name: 常驻看护（心跳 + 自动重启）
         run: |
@@ -160,53 +150,43 @@ jobs:
             sleep 60
             BOTPID=$(cat data/bot.pid)
             if ! kill -0 $BOTPID 2>/dev/null; then
-              echo "$(date -u) bot 挂了，重启"
-              nohup node src/index.js >> data/bot.log 2>&1 & echo $! > data/bot.pid
+              echo "$(date -u) bot 挂了，重启"; nohup node src/index.js >> data/bot.log 2>&1 & echo $! > data/bot.pid
             fi
             if [ "$(sudo docker inspect -f '{{.State.Running}}' napcat 2>/dev/null)" != "true" ]; then
-              echo "$(date -u) napcat 容器挂了，重启"
-              sudo docker start napcat
+              echo "$(date -u) napcat 挂了，重启"; sudo docker start napcat
             fi
-            if [ $((SECONDS % 1800)) -lt 61 ]; then
-              echo "$(date -u) 心跳"; tail -n 3 data/bot.log
-            fi
+            if [ $((SECONDS % 1800)) -lt 61 ]; then echo "$(date -u) 心跳"; sudo docker logs napcat 2>&1 | tail -2; tail -n 3 data/bot.log; fi
           done
-          echo "本轮 $RUN_MINUTES 分钟结束，交接下一轮"
+          echo "本轮 $RUN_MINUTES 分钟结束"
 
-      - name: 打包加密登录态 + 记忆并上传
+      - name: 加密上传登录态 + 记忆
         if: always()
         env:
           DATA_KEY: ${{ secrets.DATA_KEY }}
           GH_PAT:   ${{ secrets.GH_PAT }}
           REPO:     ${{ github.repository }}
         run: |
-          if [ -z "$DATA_KEY" ]; then echo "未配 DATA_KEY"; exit 0; fi
-          put() { # $1=file $2=repo_path $3=msg
+          [ -z "$DATA_KEY" ] && { echo "无 DATA_KEY"; exit 0; }
+          put() {
             [ -s "$1" ] || return 0
             B64=$(base64 -w0 "$1")
             node -e '
-              const [repo, path, msg, b64, pat] = process.argv.slice(1);
-              fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
-                method: "PUT",
-                headers: { authorization: "token " + pat, "content-type": "application/json" },
-                body: JSON.stringify({ message: msg, content: b64 }),
-              }).then(r => r.json()).then(j => console.log(path, "->", j.commit ? "ok " + j.commit.sha.slice(0,8) : JSON.stringify(j).slice(0,200)));
+              const [repo,path,msg,b64,pat]=process.argv.slice(1);
+              fetch(`https://api.github.com/repos/${repo}/contents/${path}`,{method:"PUT",
+                headers:{authorization:"token "+pat,"content-type":"application/json"},
+                body:JSON.stringify({message:msg,content:b64})})
+                .then(r=>r.json()).then(j=>console.log(path,j.commit?"ok "+j.commit.sha.slice(0,8):JSON.stringify(j).slice(0,160)));
             ' "$REPO" "$2" "$3" "$B64" "$GH_PAT"
           }
-          # QQ 登录态
-          if sudo docker exec napcat true 2>/dev/null; then
-            sudo docker cp napcat:/root/.config/QQ /tmp/qqhome >/dev/null 2>&1 || sudo cp -r napcat-home/.config/QQ /tmp/qqhome
+          if sudo docker inspect napcat >/dev/null 2>&1; then
+            sudo docker cp napcat:/root/.config/QQ napcat-home/qq-copy >/dev/null 2>&1 || true
           fi
-          if [ -d /tmp/qqhome ]; then
-            tar -czf s.tar -C /tmp/qqhome .config/QQ 2>/dev/null
-            openssl enc -aes-256-cbc -pbkdf2 -pass env:DATA_KEY -in s.tar -out "$SESSION_FILE"
-            put "$SESSION_FILE" "$SESSION_FILE" "chore: qq session checkpoint"
-          fi
-          # 机器人记忆
+          [ -d napcat-home/qq-copy ] && [ -n "$(ls -A napcat-home/qq-copy 2>/dev/null)" ] && \
+            { tar -czf s.tar -C napcat-home qq-copy napcat-config; openssl enc -aes-256-cbc -pbkdf2 -pass env:DATA_KEY -in s.tar -out "$SESSION_FILE"; put "$SESSION_FILE" "$SESSION_FILE" "chore: qq session"; }
           if [ -d data/sessions ] && [ -n "$(find data/sessions -name '*.json' 2>/dev/null)" ]; then
             tar -czf m.tar data/sessions data/state.json data/cache.json 2>/dev/null || true
             openssl enc -aes-256-cbc -pbkdf2 -pass env:DATA_KEY -in m.tar -out data.tar.enc
-            put data.tar.enc data.tar.enc "chore: memory checkpoint"
+            put data.tar.enc data.tar.enc "chore: memory"
           fi
 
       - name: 触发下一轮接力
@@ -215,9 +195,6 @@ jobs:
           GH_PAT: ${{ secrets.GH_PAT }}
         run: |
           sleep 15
-          curl -s -X POST \
-            -H "Authorization: token $GH_PAT" \
-            -H "Accept: application/vnd.github+json" \
+          curl -s -X POST -H "Authorization: token $GH_PAT" -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/actions/workflows/bot.yml/dispatches" \
-            -d '{"ref":"main"}' -w "[trigger http:%{http_code}]\n"
-          echo "下一轮已触发"
+            -d '{"ref":"main"}' -w "[trigger %{http_code}]\n"
