@@ -1,0 +1,15 @@
+{
+  "name": "dafeiyu-qq",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "大飞鱼 QQ 智能体：自动聊天 / 主动发言 / 刷视频分享",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node src/selftest.js"
+  },
+  "dependencies": {
+    "ws": "^8.23.2"
+  }
+}
