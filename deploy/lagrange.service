@@ -1,0 +1,19 @@
+[Unit]
+Description=Lagrange.OneBot (QQ protocol side)
+After=network-online.target dafeiyu.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/dafeiyu/deploy/lagrange/Lagrange.OneBot/bin/Release/net9.0/linux-arm64/publish
+Environment=DOTNET_GCHeapHardLimit=1C0000000
+Environment=DOTNET_EnableWriteXorExecute=0
+ExecStart=./Lagrange.OneBot
+Restart=always
+RestartSec=15
+StandardOutput=append:/opt/dafeiyu/data/lagrange.log
+StandardError=append:/opt/dafeiyu/data/lagrange.log
+
+[Install]
+WantedBy=multi-user.target
