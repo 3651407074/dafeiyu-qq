@@ -119,8 +119,9 @@ jobs:
         env:
           WEBUI_TOKEN: ${{ secrets.WEBUI_TOKEN }}
           QQ_UIN:      ${{ secrets.QQ_UIN }}
+          GH_PAT:      ${{ secrets.GH_PAT }}
+          REPO:        ${{ github.repository }}
         run: |
-          # 判断是否已有登录态
           if sudo docker logs napcat 2>&1 | grep -qiE "login success|登录成功|已上线|Bot Online"; then
             echo "✓ 已有登录态，直接上线"; exit 0
           fi
@@ -130,17 +131,30 @@ jobs:
           nohup /tmp/cloudflared tunnel --url http://127.0.0.1:6099 --no-autoupdate > /tmp/cf.log 2>&1 &
           sleep 15
           URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cf.log | head -1)
-          echo "::notice title=扫码登录::NapCat WebUI = $URL  Token = $WEBUI_TOKEN  QQ = $QQ_UIN"
-          echo "### 🔑 登录地址：$URL" >> $GITHUB_STEP_SUMMARY
-          echo "Token: \`$WEBUI_TOKEN\`　QQ: \`$QQ_UIN\`" >> $GITHUB_STEP_SUMMARY
+          echo "WebUI 地址: $URL"
+          # 把地址写进仓库，方便外部读取
+          node -e '
+            const fs = require("fs");
+            const [repo, url, token, uin, pat] = process.argv.slice(1);
+            const body = JSON.stringify({
+              message: "chore: 登录地址刷新 " + new Date().toISOString(),
+              content: Buffer.from(`# 扫码登录\n\nWebUI: ${url}\nToken: ${token}\nQQ: ${uin}\n\n打开 WebUI → 登录 → 扫码。此地址在运行期间有效。\n`).toString("base64"),
+            });
+            fetch(`https://api.github.com/repos/${repo}/contents/login-url.md`, {
+              method: "PUT",
+              headers: { authorization: "token " + pat, "content-type": "application/json" },
+              body,
+            }).then(r => r.json()).then(j => console.log("login-url.md:", j.commit ? "已写 " + j.commit.sha.slice(0,8) : JSON.stringify(j).slice(0,150)));
+          ' "$REPO" "$URL" "$WEBUI_TOKEN" "$QQ_UIN" "$GH_PAT"
+          echo "::notice title=扫码登录::WebUI=$URL Token=$WEBUI_TOKEN QQ=$QQ_UIN"
           echo "$URL" > /tmp/webui_url
-          # 等待扫码，最长 10 分钟
-          for i in $(seq 1 60); do
+          # 等待扫码，最长 25 分钟
+          for i in $(seq 1 150); do
             sleep 10
             if sudo docker logs napcat 2>&1 | grep -qiE "login success|登录成功|Bot Online|已上线"; then
-              echo "✓ 登录成功"; break
+              echo "✓ 登录成功（$((i*10))s）"; break
             fi
-            if [ $((i % 6)) -eq 0 ]; then echo "[$((i*10))s] 等待扫码… 日志尾部:"; sudo docker logs napcat 2>&1 | tail -3; fi
+            if [ $((i % 12)) -eq 0 ]; then echo "[$((i*10))s] 等待扫码…"; sudo docker logs napcat 2>&1 | tail -3; fi
           done
 
       - name: 常驻看护（心跳 + 自动重启）
