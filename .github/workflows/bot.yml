@@ -111,7 +111,7 @@ jobs:
             -p 6099:6099 \
             -v "$PWD/napcat-home/qq-config:/root/.config/QQ" \
             -v "$PWD/napcat-home/napcat-config:/app/napcat/config" \
-            $NAPCAT_IMAGE -q "$QQ_UIN"
+            --entrypoint /bin/bash $NAPCAT_IMAGE -c "cd /app && exec ./launcher.sh -q $QQ_UIN"
           sleep 25
           sudo docker logs napcat 2>&1 | tail -25
 
