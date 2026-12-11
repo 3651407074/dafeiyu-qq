@@ -1,0 +1,19 @@
+name: probe4
+on:
+  workflow_dispatch: {}
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - name: inspect paths
+        run: |
+          sudo docker pull lmq8267/napcat >/dev/null 2>&1
+          sudo docker run --rm --entrypoint bash lmq8267/napcat -c '
+            echo "HOME=$HOME"
+            echo "--- /app ---"; ls -la /app | head -20
+            echo "--- /opt/QQ ---"; ls /opt/QQ | head -10
+            echo "--- QQ package.json ---"; head -c 800 /opt/QQ/resources/app/package.json 2>/dev/null
+            echo
+            echo "--- find napcat ---"; find / -maxdepth 6 -iname "*napcat*" 2>/dev/null | grep -v proc | head -20
+            echo "--- config dirs ---"; ls -la /root/.config/QQ 2>/dev/null | head
+          '
